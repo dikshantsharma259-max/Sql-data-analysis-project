@@ -1,0 +1,51 @@
+CREATE OR ALTER VIEW vw_OrderAnalysis AS
+WITH ClassifiedOrders AS (
+    SELECT *,
+        CASE
+            WHEN order_status IN ('approved','processing','invoiced') THEN 'Processing'
+            WHEN order_status = 'shipped' THEN 'In Transit'
+            WHEN order_status = 'delivered' THEN 'Completed'
+            WHEN order_status IN ('canceled','unavailable') THEN 'Unsuccessful'
+            ELSE 'Unknown'
+        END AS Order_Category
+    FROM Orders
+),
+EstimatedOrders AS (
+    SELECT *,
+        CASE WHEN Order_Category = 'Completed'
+            THEN COALESCE(order_approved_at,DATEADD(DAY,1,order_purchase_timestamp))
+            ELSE order_approved_at
+        END AS Final_Approved_Date,
+        CASE WHEN Order_Category = 'Completed'
+            THEN COALESCE(order_delivered_carrier_date,DATEADD(DAY,2,COALESCE(order_approved_at,DATEADD(DAY,1,order_purchase_timestamp))))
+            ELSE order_delivered_carrier_date
+        END AS Final_Carrier_Date,
+        CASE WHEN Order_Category = 'Completed'
+            THEN COALESCE(order_estimated_delivery_date,DATEADD(DAY,11,order_purchase_timestamp))
+            ELSE order_estimated_delivery_date
+        END AS Final_Estimated_Date,
+        order_delivered_customer_date AS Final_Completion_Date
+    FROM ClassifiedOrders
+)
+SELECT
+    order_id,
+    customer_id,
+    order_status,
+    Order_Category,
+    FORMAT(order_purchase_timestamp,'dd/MM/yyyy') AS Purchase_Date,
+    FORMAT(Final_Approved_Date,'dd/MM/yyyy') AS Approved_Date,
+    FORMAT(Final_Carrier_Date,'dd/MM/yyyy') AS Carrier_Date,
+    FORMAT(Final_Estimated_Date,'dd/MM/yyyy') AS Estimated_Date,
+    FORMAT(Final_Completion_Date,'dd/MM/yyyy') AS Completion_Date,
+    CASE WHEN Order_Category = 'Completed'
+        THEN DATEDIFF(DAY,Final_Approved_Date,Final_Completion_Date)
+        ELSE NULL
+    END AS Total_shipment_period,
+    CASE WHEN Order_Category = 'Completed'
+        THEN DATEDIFF(DAY,Final_Estimated_Date,Final_Completion_Date)
+        ELSE NULL
+    END AS Delay_Days
+FROM EstimatedOrders;
+SELECT *
+INTO Orders_Cleaned
+FROM vw_OrderAnalysis;
